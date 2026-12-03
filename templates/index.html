@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kalender Trio Ubur-ubur</title>
+    <!-- FullCalendar & Socket.IO CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.11/index.global.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.5/socket.io.js"></script>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; background: #f4f7f6; }
+        .container { display: flex; gap: 20px; max-width: 1200px; margin: auto; }
+        #calendar-box { flex: 2; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        #sidebar { flex: 1; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        .comment-item { background: #eef2f5; padding: 8px; border-radius: 5px; margin-bottom: 8px; }
+        input, button { width: 100%; padding: 8px; margin-top: 8px; box-sizing: border-box; }
+        button { background: #007bff; color: white; border: none; border-radius: 4px; cursor: pointer; }
+        button:hover { background: #0056b3; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <!-- Area Kalender -->
+    <div id="calendar-box">
+        <h2>Kalender Trio Ubur-ubur</h2>
+        <p><small>Klik pada tanggal untuk menandai jadwal baru. Klik pada jadwal untuk melihat/menambah komentar.</small></p>
+        <div id="calendar"></div>
+    </div>
+
+    <!-- Area Detail & Komentar -->
+    <div id="sidebar">
+        <h3>Detail & Diskusi Jadwal</h3>
+        <div id="user-setup">
+            <label>Nama Anda:</label>
+            <input type="text" id="username" placeholder="Masukkan nama Anda..." value="User">
+        </div>
+        <hr>
+        <div id="event-details" style="display:none;">
+            <h4 id="selected-title"></h4>
+            <p><strong>Tanggal:</strong> <span id="selected-date"></span></p>
+            
+            <h5>Komentar:</h5>
+            <div id="comments-list" style="max-height: 250px; overflow-y: auto;"></div>
+            
+            <input type="text" id="comment-input" placeholder="Tulis komentar...">
+            <button onclick="sendComment()">Kirim Komentar</button>
+        </div>
+        <p id="empty-state">Pilih salah satu jadwal di kalender untuk berdiskusi.</p>
+    </div>
+</div>
+
+<script>
+    const socket = io();
+    let calendar;
+    let selectedEventId = null;
+
+    document.addEventListener('DOMContentLoaded', function() {
+        const calendarEl = document.getElementById('calendar');
+        calendar = new FullCalendar.Calendar(calendarEl, {
+            initialView: 'dayGridMonth',
+            selectable: true,
+            // Klik tanggal kosong untuk menambah jadwal
+            dateClick: function(info) {
+                const author = document.getElementById('username').value || 'Anonim';
+                const title = prompt(`Tandai jadwal pada ${info.dateStr}:\nMasukkan nama kegiatan:`);
+                if (title) {
+                    socket.emit('add_event', {
+                        title: title,
+                        start: info.dateStr,
+                        author: author
+                    });
+                }
+            },
+            // Klik jadwal yang sudah ada untuk melihat komentar
+            eventClick: function(info) {
+                selectedEventId = info.event.id;
+                document.getElementById('empty-state').style.display = 'none';
+                document.getElementById('event-details').style.display = 'block';
+                document.getElementById('selected-title').innerText = info.event.title;
+                document.getElementById('selected-date').innerText = info.event.startStr;
+                
+                renderComments(info.event.extendedProps.comments || []);
+            }
+        });
+        calendar.render();
+    });
+
+    // Menerima data awal saat terhubung ke server
+    socket.on('load_events', function(events) {
+        calendar.removeAllEvents();
+        events.forEach(ev => calendar.addEvent(ev));
+    });
+
+    // Menerima jadwal baru secara realtime dari user lain
+    socket.on('event_added', function(newEvent) {
+        calendar.addEvent(newEvent);
+    });
+
+    // Menerima komentar baru secara realtime
+    socket.on('comment_added', function(data) {
+        const event = calendar.getEventById(data.event_id);
+        if (event) {
+            let currentComments = event.extendedProps.comments || [];
+            currentComments.push(data.comment);
+            event.setExtendedProp('comments', currentComments);
+
+            // Jika user sedang membuka jadwal tersebut, langsung perbarui tampilan komentarnya
+            if (selectedEventId === data.event_id) {
+                renderComments(currentComments);
+            }
+        }
+    });
+
+    function sendComment() {
+        const input = document.getElementById('comment-input');
+        const author = document.getElementById('username').value || 'Anonim';
+        if (input.value.trim() !== '' && selectedEventId) {
+            socket.emit('add_comment', {
+                event_id: selectedEventId,
+                author: author,
+                text: input.value
+            });
+            input.value = '';
+        }
+    }
+
+    function renderComments(comments) {
+        const list = document.getElementById('comments-list');
+        list.innerHTML = '';
+        if (comments.length === 0) {
+            list.innerHTML = '<p><small>Belum ada komentar.</small></p>';
+            return;
+        }
+        comments.forEach(c => {
+            const div = document.createElement('div');
+            div.className = 'comment-item';
+            div.innerHTML = `<strong>${c.author}:</strong> ${c.text}`;
+            list.appendChild(div);
+        });
+    }
+</script>
+
+</body>
+</html>
